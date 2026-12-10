@@ -9,6 +9,7 @@
 # under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
 # CONDITIONS OF ANY KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations under the License.
+# ruff: noqa
 
 import random
 
@@ -153,13 +154,6 @@ class ConvolutionMicrostructureGPUModel(Model):
         return None
 
     def _initiate_microstructure_simulation(self, material, spin_label):
-        if hasattr(material, "neighbors") and hasattr(material, "num_neighbors"):
-            self.neighbors = material.neighbors
-            self.num_neighbors = material.num_neighbors
-        else:
-            self.neighbors, self.num_neighbors, self.neighbor_distances = (
-                _get_neighbors(material, self.neighborhood_distance)
-            )
 
         # Create mobility array
         mobility_temp = cp.copy(self._temperature.super_set)
@@ -201,13 +195,6 @@ class ConvolutionMicrostructureGPUModel(Model):
         self._solidification = Field(
             self.domain, cp.zeros(self._temperature.super_set.shape)
         )
-
-        # Get neighbors for super-set
-        (
-            self.super_neighbors,
-            self.super_num_neighbors,
-            self.super_neighbor_distances,
-        ) = _get_neighbors(material_temp, self.neighborhood_distance)
 
         self.euler_angles = self.orientations.euler_angles
         return None
@@ -265,10 +252,8 @@ class ConvolutionMicrostructureGPUModel(Model):
 
         # Loop over sites that need flip attempts
         for current_site in range(site_ids.size):
-
             # Do number of attempts based on specified values
             for current_flip in range(num_attempts):
-
                 sample_point = site_ids[current_site]
 
                 neighbor_range = num_neighbors[sample_point]
@@ -317,7 +302,6 @@ class ConvolutionMicrostructureGPUModel(Model):
         recorded_energy = []
 
         for current_flip in range(num_monte_carlo_attempts):
-
             if record_frequency > 0 and current_flip % record_frequency == 0:
                 recorded_energy.append(
                     _get_energy(num_points, neighbors, num_neighbors, spin_field)
@@ -509,7 +493,6 @@ class ConvolutionMicrostructureGPUModel(Model):
 
         # i = current site, j = current neighbor
         for i in range(current_mushy_1D_sites.size):
-
             current_site = current_mushy_1D_sites[i]
             current_num_neighbors = sub_num_neighbors[current_site]
             current_neighbors = sub_neighbors[current_site][0:current_num_neighbors]
@@ -669,6 +652,10 @@ class ConvolutionMicrostructureGPUModel(Model):
         self._spin = None
         self._grab_distance = None
         self._solidification = None
+        self._neighbor_key = None
+        self.sub_neighbors = None
+        self.sub_num_neighbors = None
+        self.sub_neighbor_distances = None
 
         mempool.free_all_blocks()
         pinned_mempool.free_all_blocks()
@@ -826,7 +813,6 @@ class ConvolutionMicrostructureGPUModel(Model):
     def _take_enthalpy_time_step(self, laser):
 
         if self.dt != 0:
-
             standard_deviation = (
                 np.sqrt(2 * self.thermal_diffusivity * np.round(self.dt, decimals=12))
                 / self.dx
@@ -969,15 +955,18 @@ class ConvolutionMicrostructureGPUModel(Model):
             self._enthalpy._update_sub_set()
 
         # For neighbors
-        self.sub_material = Material(self._x.sub_set.shape)
-        self.sub_neighbors, self.sub_num_neighbors, self.sub_neighbor_distances = (
-            _get_neighbors(self.sub_material, self.neighborhood_distance)
-        )
-
-        # Relate 1D index in 3D coordinates
-        self.index_neighbor_relation = cp.arange(
-            0, self.sub_num_neighbors.shape[0], 1
-        ).reshape(self._x.sub_set.shape)
+        shape = self._x.sub_set.shape
+        key = (shape, self.neighborhood_distance)
+        if key != self._neighbor_key:
+            self.sub_neighbors = None
+            self.sub_num_neighbors = None
+            self.sub_neighbor_distances = None
+            (
+                self.sub_neighbors,
+                self.sub_num_neighbors,
+                self.sub_neighbor_distances,
+            ) = _get_neighbors(Material(shape), self.neighborhood_distance)
+            self._neighbor_key = key
 
         self._spin.sub_vector = self._spin.sub_set.reshape(self._x.sub_set.size)
         self._grab_distance.sub_vector = self._grab_distance.sub_set.reshape(
@@ -1476,7 +1465,6 @@ class LaserBeam:
         extra_layer_steps = int(np.round(time_between_layers / self.minimum_time_step))
 
         for i in range(scan_list.size):
-
             # go down scan list and pull off each one
             x_scan = x_adjust[np.where(scan_adjust == scan_list[i])]
             y_scan = y_adjust[np.where(scan_adjust == scan_list[i])]
